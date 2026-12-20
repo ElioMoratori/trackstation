@@ -408,6 +408,29 @@ private fun PadCell(vm: SoundPadViewModel, pad: Pad, colorIndex: Int, modifier: 
             )
         }
 
+        // Volume individual do pad
+        val padVol = vm.padVolumes[pad.uri] ?: 1f
+        Row(
+            Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("VOL", color = textColor.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Slider(
+                value = padVol,
+                onValueChange = { vm.setPadVolume(pad, it) },
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = if (state == PlayState.PLAYING) Bg else color,
+                    activeTrackColor = if (state == PlayState.PLAYING) Bg else color,
+                    inactiveTrackColor = Color.Black.copy(alpha = 0.35f)
+                )
+            )
+            Text(
+                "${(padVol * 100).toInt()}%", color = textColor.copy(alpha = 0.8f),
+                fontSize = 11.sp, modifier = Modifier.width(36.dp), textAlign = TextAlign.End
+            )
+        }
+
         // Barra de progresso
         Box(Modifier.fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.25f))) {
             Box(

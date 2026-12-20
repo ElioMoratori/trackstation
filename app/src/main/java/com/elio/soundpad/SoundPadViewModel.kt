@@ -52,6 +52,8 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
     val loops = mutableStateMapOf<Uri, Boolean>()
     /** Cor escolhida pelo usuário (índice na paleta); ausente = cor padrão pela posição. */
     val colors = mutableStateMapOf<Uri, Int>()
+    /** Volume individual de cada pad (0..1); ausente = 100%. */
+    val padVolumes = mutableStateMapOf<Uri, Float>()
 
     init {
         val cr = app.contentResolver
@@ -65,6 +67,7 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 k.startsWith("color:") && v is Int -> colors[Uri.parse(k.removePrefix("color:"))] = v
                 k.startsWith("loop:") && v == true -> loops[Uri.parse(k.removePrefix("loop:"))] = true
+                k.startsWith("vol:") && v is Float -> padVolumes[Uri.parse(k.removePrefix("vol:"))] = v
             }
         }
         // Atualiza as barras de progresso dos pads tocando.
@@ -273,7 +276,8 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
             )
             mp.setDataSource(getApplication(), pad.uri)
             mp.isLooping = loops[pad.uri] == true
-            mp.setVolume(volume.floatValue, volume.floatValue)
+            val v = effectiveVolume(pad.uri)
+            mp.setVolume(v, v)
             mp.setOnCompletionListener { release(pad.uri) }
             mp.setOnErrorListener { _, _, _ -> release(pad.uri); true }
             mp.prepare()
@@ -320,10 +324,25 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putInt("color:${pad.uri}", colorIndex).apply()
     }
 
+    /** Volume final = volume geral × volume do pad. */
+    private fun effectiveVolume(uri: Uri) = volume.floatValue * (padVolumes[uri] ?: 1f)
+
     fun setVolume(v: Float) {
         volume.floatValue = v
         prefs.edit().putFloat("volume", v).apply()
-        players.values.forEach { runCatching { it.setVolume(v, v) } }
+        players.forEach { (uri, mp) ->
+            val e = effectiveVolume(uri)
+            runCatching { mp.setVolume(e, e) }
+        }
+    }
+
+    fun setPadVolume(pad: Pad, v: Float) {
+        padVolumes[pad.uri] = v
+        prefs.edit().putFloat("vol:${pad.uri}", v).apply()
+        players[pad.uri]?.let { mp ->
+            val e = effectiveVolume(pad.uri)
+            runCatching { mp.setVolume(e, e) }
+        }
     }
 
     fun stopAll() {

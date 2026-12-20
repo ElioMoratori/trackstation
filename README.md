@@ -3,17 +3,30 @@
 App Android (Kotlin + Jetpack Compose, Android 7.0+).
 
 ## Uso
-1. Toque em **Pasta** e escolha a pasta com seus efeitos sonoros.
-2. Cada arquivo de áudio (mp3, wav, ogg, m4a, aac, flac, opus…) vira um pad na mesa.
-3. **Toque** no pad dispara o som; tocar de novo para. Vários sons podem tocar juntos.
-4. **Toque longo** liga/desliga a repetição (loop) do pad 🔁.
-5. **PARAR TUDO** silencia tudo; o controle 🔊 ajusta o volume geral.
-6. O app lembra a última pasta escolhida; ⟳ recarrega se você adicionar arquivos.
+- **Barra lateral (☰)**: ★ Favoritos, CONJUNTOS (+ cria) e PASTAS (+ adiciona uma pasta de sons).
+  Toque longo numa aba para renomear/excluir (conjuntos) ou recarregar/remover (pastas).
+- **Grade 4×4**: até 16 pads por página; deslize para o lado se houver mais.
+- **Toque no pad** sempre dispara o som do início. Vários pads tocam juntos.
+- **Controles do pad**: VOL (volume individual), ❚❚/▶ pausa, ■ para, ↻ repetição, ☆/★ favorito,
+  ⋯ cor e conjuntos.
+- **Topo**: VOL geral e ■ PARAR TUDO. Volume final = geral × volume do pad.
+
+## Áudio no OBS via USB (Linux + PipeWire)
+O Android não se apresenta sozinho como placa de som USB, então o script
+`tools/soundpad-obs.sh` usa o **scrcpy** (≥ 2.0) para trazer o áudio do tablet pelo cabo
+e cria um microfone virtual **SoundPad-USB** no PC.
+
+1. Tablet com Android 13+, depuração USB ativa e conectado ao PC.
+2. Rode `tools/soundpad-obs.sh` (Ctrl+C encerra).
+3. No OBS: Fontes → + → **Captura de entrada de áudio** → dispositivo **SoundPad-USB**.
+
+O tablet continua tocando localmente (`--audio-dup`), então dá para monitorar num fone
+Bluetooth ou P2 ligado nele. Se o áudio picotar: `BUFFER_MS=100 tools/soundpad-obs.sh`.
 
 ## Compilar
 - **Android Studio**: abra a pasta `soundpad` → Run.
-- **Linha de comando** (precisa de JDK 17 e Android SDK com `ANDROID_HOME` definido):
+- **Linha de comando** (JDK 17 e Android SDK):
   ```bash
-  gradle wrapper && ./gradlew assembleDebug
+  JAVA_HOME=~/android-dev/jdk ANDROID_HOME=~/android-dev/sdk ./gradlew assembleDebug
   ```
-  APK gerado em `app/build/outputs/apk/debug/app-debug.apk`.
+  APK em `app/build/outputs/apk/debug/app-debug.apk`.
