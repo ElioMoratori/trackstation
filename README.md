@@ -9,7 +9,9 @@ App Android (Kotlin + Jetpack Compose, Android 7.0+).
 - **Toque no pad** sempre dispara o som do início. Vários pads tocam juntos.
 - **Controles do pad**: VOL (volume individual), ❚❚/▶ pausa, ■ para, ↻ repetição, ☆/★ favorito,
   ⋯ cor e conjuntos.
-- **Topo**: VOL geral e ■ PARAR TUDO. Volume final = geral × volume do pad.
+- **Topo**: AUTO NÍVEL (iguala a intensidade das trilhas), MASTER em dB, medidor de saída
+  (é o nível que chega no PC) e ■ PARAR TUDO. Toque no valor em dB para voltar a 0 dB.
+- O volume é aplicado no próprio sinal, então o PC recebe o mesmo nível que o tablet toca.
 
 ## Áudio no OBS via USB (Linux + PipeWire)
 O Android não se apresenta sozinho como placa de som USB, então o script

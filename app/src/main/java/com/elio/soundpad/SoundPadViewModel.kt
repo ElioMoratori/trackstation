@@ -3,10 +3,9 @@ package com.elio.soundpad
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.net.Uri
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +14,19 @@ import org.json.JSONObject
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,13 +49,24 @@ enum class PlayState { PLAYING, PAUSED }
 class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("soundpad", Context.MODE_PRIVATE)
-    private val players = mutableMapOf<Uri, MediaPlayer>()
+    private val voices = LinkedHashMap<Uri, Voice>()
+    private val analysisQueue = Channel<Uri>(Channel.UNLIMITED)
+    private val queued = mutableSetOf<Uri>()
 
     val collections = mutableStateListOf<SoundCollection>()
     val sets = mutableStateListOf<PadSet>()
     /** Aba lateral selecionada: "f:<uri da pasta>" ou "s:<id do conjunto>". */
     val selection = mutableStateOf(prefs.getString("selection", "") ?: "")
-    val volume = mutableFloatStateOf(prefs.getFloat("volume", 1f))
+    /** Volume geral (posição do slider; ver [Gain]). */
+    val master = mutableFloatStateOf(prefs.getFloat("master", Gain.UNITY))
+    /** Nivelamento automático: deixa todas as trilhas com a mesma intensidade. */
+    val autoLevel = mutableStateOf(prefs.getBoolean("auto", true))
+    /** Ganho de nivelamento calculado para cada trilha. */
+    val normGains = mutableStateMapOf<Uri, Float>()
+    /** Trilhas ainda sendo analisadas. */
+    val analyzing = mutableIntStateOf(0)
+    /** Nível do sinal que sai do app (0..1, 1 = máximo antes de distorcer). */
+    val outLevel = mutableFloatStateOf(0f)
 
     /** Estado de reprodução de cada pad (ausente = parado). */
     val playState = mutableStateMapOf<Uri, PlayState>()
@@ -52,7 +74,7 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
     val loops = mutableStateMapOf<Uri, Boolean>()
     /** Cor escolhida pelo usuário (índice na paleta); ausente = cor padrão pela posição. */
     val colors = mutableStateMapOf<Uri, Int>()
-    /** Volume individual de cada pad (0..1); ausente = 100%. */
+    /** Volume individual de cada pad (posição do slider); ausente = 0 dB. */
     val padVolumes = mutableStateMapOf<Uri, Float>()
 
     init {
@@ -67,19 +89,26 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 k.startsWith("color:") && v is Int -> colors[Uri.parse(k.removePrefix("color:"))] = v
                 k.startsWith("loop:") && v == true -> loops[Uri.parse(k.removePrefix("loop:"))] = true
-                k.startsWith("vol:") && v is Float -> padVolumes[Uri.parse(k.removePrefix("vol:"))] = v
+                k.startsWith("pvol:") && v is Float -> padVolumes[Uri.parse(k.removePrefix("pvol:"))] = v
+                k.startsWith("norm:") && v is Float -> normGains[Uri.parse(k.removePrefix("norm:"))] = v
             }
         }
+        startAnalysisWorker()
+        enqueueAnalysis(sets.flatMap { it.pads })
         // Atualiza as barras de progresso dos pads tocando.
         viewModelScope.launch {
             while (true) {
-                delay(80)
-                players.forEach { (uri, mp) ->
-                    runCatching {
-                        val d = mp.duration
-                        if (d > 0) progress[uri] = mp.currentPosition.toFloat() / d
+                delay(60)
+                var sum = 0f
+                voices.forEach { (uri, v) ->
+                    if (playState[uri] == PlayState.PLAYING) {
+                        val d = v.player.duration
+                        if (d > 0) progress[uri] = v.player.currentPosition.toFloat() / d
+                        sum += v.proc.peak
                     }
+                    v.proc.peak = 0f
                 }
+                outLevel.floatValue = max(min(sum, 1.2f), outLevel.floatValue * 0.8f)
             }
         }
     }
@@ -128,7 +157,7 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeFolder(treeUri: Uri) {
         val col = collections.firstOrNull { it.treeUri == treeUri } ?: return
-        col.pads.forEach { stop(it.uri) }
+        col.pads.forEach { release(it.uri) }
         collections.remove(col)
         // Mantém o acesso se algum conjunto ainda usa trilhas desta pasta.
         val prefix = "$treeUri/"
@@ -236,6 +265,7 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
                 root?.name to list
             }
             update(treeUri) { it.copy(name = name ?: it.name, pads = pads, loading = false) }
+            enqueueAnalysis(pads)
         }
     }
 
@@ -255,59 +285,72 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Reprodução ----------
 
+    private class Voice(val player: ExoPlayer, val proc: GainProcessor)
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun newVoice(pad: Pad): Voice {
+        val proc = GainProcessor()
+        val ctx = getApplication<Application>()
+        val renderers = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(
+                context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(proc)).build()
+        }
+        val player = ExoPlayer.Builder(ctx, renderers)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                false
+            )
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    playState.remove(pad.uri); progress.remove(pad.uri)
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) = release(pad.uri)
+        })
+        player.setMediaItem(MediaItem.fromUri(pad.uri))
+        player.prepare()
+        return Voice(player, proc)
+    }
+
     /** Toque no pad: sempre dispara o som do início (mesmo se já estiver tocando ou pausado). */
     fun trigger(pad: Pad) {
-        players[pad.uri]?.let { mp ->
-            runCatching {
-                mp.seekTo(0)
-                mp.start()
-                playState[pad.uri] = PlayState.PLAYING
-                return
-            }
-            release(pad.uri)
-        }
-        val mp = MediaPlayer()
-        try {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            mp.setDataSource(getApplication(), pad.uri)
-            mp.isLooping = loops[pad.uri] == true
-            val v = effectiveVolume(pad.uri)
-            mp.setVolume(v, v)
-            mp.setOnCompletionListener { release(pad.uri) }
-            mp.setOnErrorListener { _, _, _ -> release(pad.uri); true }
-            mp.prepare()
-            mp.start()
-            players[pad.uri] = mp
-            playState[pad.uri] = PlayState.PLAYING
-        } catch (e: Exception) {
-            mp.release()
-        }
+        val v = voices.remove(pad.uri) ?: run { trimPool(); newVoice(pad) }
+        voices[pad.uri] = v // reinserido no fim = mais recente
+        v.proc.targetGain = gainFor(pad.uri)
+        v.player.repeatMode = if (loops[pad.uri] == true) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        v.player.seekTo(0)
+        v.player.play()
+        playState[pad.uri] = PlayState.PLAYING
+    }
+
+    /** Mantém prontos os sons tocados recentemente (disparo instantâneo), mas sem acumular. */
+    private fun trimPool() {
+        if (voices.size < MAX_VOICES) return
+        voices.entries.firstOrNull { playState[it.key] == null }?.key?.let { release(it) }
     }
 
     /** Pausa / continua o som do pad. */
     fun togglePause(pad: Pad) {
-        val mp = players[pad.uri] ?: return
-        runCatching {
-            if (mp.isPlaying) {
-                mp.pause(); playState[pad.uri] = PlayState.PAUSED
-            } else {
-                mp.start(); playState[pad.uri] = PlayState.PLAYING
-            }
+        val p = voices[pad.uri]?.player ?: return
+        if (playState[pad.uri] == PlayState.PLAYING) {
+            p.pause(); playState[pad.uri] = PlayState.PAUSED
+        } else if (playState[pad.uri] == PlayState.PAUSED) {
+            p.play(); playState[pad.uri] = PlayState.PLAYING
         }
     }
 
     fun stop(uri: Uri) {
-        players[uri]?.let { runCatching { it.stop() } }
-        release(uri)
+        voices[uri]?.player?.let { it.pause(); it.seekTo(0) }
+        playState.remove(uri)
+        progress.remove(uri)
     }
 
     private fun release(uri: Uri) {
-        players.remove(uri)?.release()
+        voices.remove(uri)?.player?.release()
         playState.remove(uri)
         progress.remove(uri)
     }
@@ -315,7 +358,7 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleLoop(pad: Pad) {
         val v = loops[pad.uri] != true
         if (v) loops[pad.uri] = true else loops.remove(pad.uri)
-        players[pad.uri]?.isLooping = v
+        voices[pad.uri]?.player?.repeatMode = if (v) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         prefs.edit().putBoolean("loop:${pad.uri}", v).apply()
     }
 
@@ -324,37 +367,72 @@ class SoundPadViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putInt("color:${pad.uri}", colorIndex).apply()
     }
 
-    /** Volume final = volume geral × volume do pad. */
-    private fun effectiveVolume(uri: Uri) = volume.floatValue * (padVolumes[uri] ?: 1f)
+    // ---------- Volume ----------
 
-    fun setVolume(v: Float) {
-        volume.floatValue = v
-        prefs.edit().putFloat("volume", v).apply()
-        players.forEach { (uri, mp) ->
-            val e = effectiveVolume(uri)
-            runCatching { mp.setVolume(e, e) }
+    /** Ganho final aplicado no sinal = master × pad × nivelamento automático. */
+    private fun gainFor(uri: Uri): Float {
+        val norm = if (autoLevel.value) normGains[uri] ?: 1f else 1f
+        return Gain.sliderToLinear(master.floatValue) *
+            Gain.sliderToLinear(padVolumes[uri] ?: Gain.UNITY) * norm
+    }
+
+    private fun applyGains() = voices.forEach { (uri, v) -> v.proc.targetGain = gainFor(uri) }
+
+    fun setMaster(x: Float) {
+        master.floatValue = x
+        prefs.edit().putFloat("master", x).apply()
+        applyGains()
+    }
+
+    fun setPadVolume(pad: Pad, x: Float) {
+        padVolumes[pad.uri] = x
+        prefs.edit().putFloat("pvol:${pad.uri}", x).apply()
+        voices[pad.uri]?.proc?.targetGain = gainFor(pad.uri)
+    }
+
+    fun resetPadVolume(pad: Pad) = setPadVolume(pad, Gain.UNITY)
+
+    fun toggleAutoLevel() {
+        autoLevel.value = !autoLevel.value
+        prefs.edit().putBoolean("auto", autoLevel.value).apply()
+        applyGains()
+    }
+
+    // ---------- Nivelamento automático ----------
+
+    private fun enqueueAnalysis(pads: List<Pad>) {
+        pads.forEach { p ->
+            if (p.uri !in normGains && queued.add(p.uri)) {
+                analysisQueue.trySend(p.uri)
+                analyzing.intValue++
+            }
         }
     }
 
-    fun setPadVolume(pad: Pad, v: Float) {
-        padVolumes[pad.uri] = v
-        prefs.edit().putFloat("vol:${pad.uri}", v).apply()
-        players[pad.uri]?.let { mp ->
-            val e = effectiveVolume(pad.uri)
-            runCatching { mp.setVolume(e, e) }
+    private fun startAnalysisWorker() = viewModelScope.launch {
+        for (uri in analysisQueue) {
+            val g = withContext(Dispatchers.Default) {
+                LoudnessAnalyzer.normalizationGain(getApplication(), uri)
+            } ?: 1f
+            normGains[uri] = g
+            prefs.edit().putFloat("norm:$uri", g).apply()
+            voices[uri]?.proc?.targetGain = gainFor(uri)
+            analyzing.intValue--
         }
     }
 
     fun stopAll() {
-        players.keys.toList().forEach { stop(it) }
+        voices.keys.toList().forEach { stop(it) }
     }
 
     override fun onCleared() {
-        stopAll()
+        voices.keys.toList().forEach { release(it) }
+        analysisQueue.close()
     }
 
     companion object {
         const val FAV = "fav"
+        private const val MAX_VOICES = 24
         val AUDIO_EXT = setOf("mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "amr", "3gp", "mid", "midi")
     }
 }

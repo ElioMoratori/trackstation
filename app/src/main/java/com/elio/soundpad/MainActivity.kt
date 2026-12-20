@@ -123,12 +123,20 @@ fun SoundPadScreen(vm: SoundPadViewModel = viewModel()) {
                     color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
-                Text("VOL", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                AutoLevelChip(vm)
+                Spacer(Modifier.width(10.dp))
+                Text("MASTER", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Slider(
-                    value = vm.volume.floatValue,
-                    onValueChange = vm::setVolume,
-                    modifier = Modifier.width(140.dp).padding(horizontal = 6.dp)
+                    value = vm.master.floatValue,
+                    onValueChange = { vm.setMaster(snapUnity(it)) },
+                    modifier = Modifier.width(150.dp).padding(horizontal = 6.dp)
                 )
+                Text(
+                    Gain.label(vm.master.floatValue), color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.width(48.dp).clickable { vm.setMaster(Gain.UNITY) }
+                )
+                LevelMeter(vm.outLevel.floatValue, Modifier.width(110.dp).height(14.dp))
+                Spacer(Modifier.width(10.dp))
                 Button(
                     onClick = vm::stopAll,
                     colors = ButtonDefaults.buttonColors(containerColor = Palette[0], contentColor = Color.White),
@@ -409,7 +417,7 @@ private fun PadCell(vm: SoundPadViewModel, pad: Pad, colorIndex: Int, modifier: 
         }
 
         // Volume individual do pad
-        val padVol = vm.padVolumes[pad.uri] ?: 1f
+        val padVol = vm.padVolumes[pad.uri] ?: Gain.UNITY
         Row(
             Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -417,7 +425,7 @@ private fun PadCell(vm: SoundPadViewModel, pad: Pad, colorIndex: Int, modifier: 
             Text("VOL", color = textColor.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Slider(
                 value = padVol,
-                onValueChange = { vm.setPadVolume(pad, it) },
+                onValueChange = { vm.setPadVolume(pad, snapUnity(it)) },
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 colors = SliderDefaults.colors(
                     thumbColor = if (state == PlayState.PLAYING) Bg else color,
@@ -425,9 +433,11 @@ private fun PadCell(vm: SoundPadViewModel, pad: Pad, colorIndex: Int, modifier: 
                     inactiveTrackColor = Color.Black.copy(alpha = 0.35f)
                 )
             )
+            // Toque no valor volta para 0 dB.
             Text(
-                "${(padVol * 100).toInt()}%", color = textColor.copy(alpha = 0.8f),
-                fontSize = 11.sp, modifier = Modifier.width(36.dp), textAlign = TextAlign.End
+                Gain.label(padVol), color = textColor.copy(alpha = 0.85f),
+                fontSize = 11.sp, textAlign = TextAlign.End,
+                modifier = Modifier.width(44.dp).clickable { vm.resetPadVolume(pad) }
             )
         }
 
@@ -529,5 +539,50 @@ private fun PadControl(
         contentAlignment = Alignment.Center
     ) {
         Text(symbol, color = c, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+
+/** Gruda o slider em 0 dB quando passa perto. */
+private fun snapUnity(x: Float) = if (kotlin.math.abs(x - Gain.UNITY) < 0.025f) Gain.UNITY else x
+
+@Composable
+private fun AutoLevelChip(vm: SoundPadViewModel) {
+    val on = vm.autoLevel.value
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(if (on) Accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(1.5.dp, if (on) Accent else Muted, shape)
+            .clickable { vm.toggleAutoLevel() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        val n = vm.analyzing.intValue
+        Text(
+            if (on && n > 0) "AUTO NÍVEL · analisando $n" else if (on) "AUTO NÍVEL ✓" else "AUTO NÍVEL ✗",
+            color = if (on) Accent else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** Medidor do sinal que sai do app (é o que chega no PC). Escala em dB: -48 a 0. */
+@Composable
+private fun LevelMeter(level: Float, modifier: Modifier) {
+    val db = Gain.linearToDb(level)
+    val frac = ((db + 48f) / 48f).coerceIn(0f, 1f)
+    val c = when {
+        db > -1f -> Palette[0]    // perto de distorcer
+        db > -9f -> Palette[2]    // forte
+        else -> Palette[3]        // ok
+    }
+    Box(modifier.clip(RoundedCornerShape(4.dp)).background(Color.Black)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(c))
+        // marcas de -18 e -6 dB
+        Row(Modifier.fillMaxSize()) {
+            Spacer(Modifier.weight(30f)); Box(Modifier.width(1.dp).fillMaxHeight().background(Muted))
+            Spacer(Modifier.weight(12f)); Box(Modifier.width(1.dp).fillMaxHeight().background(Muted))
+            Spacer(Modifier.weight(6f))
+        }
     }
 }
