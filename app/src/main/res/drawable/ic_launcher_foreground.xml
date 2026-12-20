@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- reduzido para caber na área segura do ícone adaptativo (círculo de 66dp) -->
+    <group android:scaleX="0.82" android:scaleY="0.82" android:pivotX="54" android:pivotY="54" android:translateY="-3.5">
+    <path android:fillColor="#00F5D4" android:pathData="M30,57h0a4,4 0,0 1,4,4v14a4,4 0,0 1,-4,4h-0a4,4 0,0 1,-4,-4v-14a4,4 0,0 1,4,-4z"/>
+    <path android:fillColor="#00B4FF" android:pathData="M42,41h0a4,4 0,0 1,4,4v30a4,4 0,0 1,-4,4h-0a4,4 0,0 1,-4,-4v-30a4,4 0,0 1,4,-4z"/>
+    <path android:fillColor="#7B5CFF" android:pathData="M54,29h0a4,4 0,0 1,4,4v42a4,4 0,0 1,-4,4h-0a4,4 0,0 1,-4,-4v-42a4,4 0,0 1,4,-4z"/>
+    <path android:fillColor="#FF4FD8" android:pathData="M66,47h0a4,4 0,0 1,4,4v24a4,4 0,0 1,-4,4h-0a4,4 0,0 1,-4,-4v-24a4,4 0,0 1,4,-4z"/>
+    <path android:fillColor="#FF2E63" android:pathData="M78,63h0a4,4 0,0 1,4,4v8a4,4 0,0 1,-4,4h-0a4,4 0,0 1,-4,-4v-8a4,4 0,0 1,4,-4z"/>
+    <path android:fillColor="#3A4152" android:pathData="M25.5,83h57.0a1.5,1.5 0,0 1,1.5,1.5v0.0a1.5,1.5 0,0 1,-1.5,1.5h-57.0a1.5,1.5 0,0 1,-1.5,-1.5v-0.0a1.5,1.5 0,0 1,1.5,-1.5z"/>
+    </group>
+</vector>
