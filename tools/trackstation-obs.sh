@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Leva o áudio do SoundPad (tablet via USB) para um microfone virtual "SoundPad USB"
+# Leva o áudio do TrackStation (tablet via USB) para um microfone virtual "TrackStation-USB"
 # que aparece no OBS (e em qualquer app) como dispositivo de entrada.
 # O tablet continua tocando no fone (Bluetooth ou P2) para você monitorar.
 #
 # Requisitos no PC: scrcpy >= 2.0, PipeWire. No tablet: Android 13+, depuração USB ativa.
-# Uso: ./soundpad-obs.sh      (Ctrl+C para encerrar)
+# Uso: ./trackstation-obs.sh      (Ctrl+C para encerrar)
 
 set -euo pipefail
 
 SINK=soundpad_sink
 SOURCE=soundpad_usb
+# node.name continua "soundpad_*" (nome interno) para não quebrar fontes já configuradas no OBS.
 BUFFER_MS=${BUFFER_MS:-50}   # latência; aumente (ex.: 100) se o áudio picotar
 
 command -v scrcpy >/dev/null || { echo "scrcpy não encontrado."; exit 1; }
@@ -21,17 +22,17 @@ if ! "$ADB" get-state >/dev/null 2>&1; then
     exit 1
 fi
 
-# Dispositivo virtual: o que tocar em "SoundPad (saída)" sai em "SoundPad USB" (entrada).
+# Dispositivo virtual: o que tocar em "TrackStation (saída)" sai em "TrackStation-USB" (entrada).
 pw-loopback \
-    --capture-props="media.class=Audio/Sink node.name=$SINK node.description=SoundPad-saida audio.position=[FL,FR]" \
-    --playback-props="media.class=Audio/Source node.name=$SOURCE node.description=SoundPad-USB audio.position=[FL,FR]" &
+    --capture-props="media.class=Audio/Sink node.name=$SINK node.description=TrackStation-saida audio.position=[FL,FR]" \
+    --playback-props="media.class=Audio/Source node.name=$SOURCE node.description=TrackStation-USB audio.position=[FL,FR]" &
 LOOP_PID=$!
 trap 'kill $LOOP_PID 2>/dev/null' EXIT
 sleep 1
 
-echo "Microfone virtual \"SoundPad-USB\" criado."
-echo "No OBS: Fontes > + > Captura de entrada de áudio > dispositivo \"SoundPad-USB\"."
-echo "Abra o SoundPad no tablet. Ctrl+C para encerrar."
+echo "Microfone virtual \"TrackStation-USB\" criado."
+echo "No OBS: Fontes > + > Captura de entrada de áudio > dispositivo \"TrackStation-USB\"."
+echo "Abra o TrackStation no tablet. Ctrl+C para encerrar."
 
 "$ADB" shell am start -n com.elio.soundpad/.MainActivity >/dev/null 2>&1 || true
 
@@ -53,5 +54,5 @@ for ch in FL FR; do
         while read -r dest; do pw-link -d "scrcpy:output_$ch" "$dest" 2>/dev/null || true; done
     pw-link "scrcpy:output_$ch" "$SINK:playback_$ch"
 done
-echo "Áudio do tablet ligado ao \"SoundPad-USB\"."
+echo "Áudio do tablet ligado ao \"TrackStation-USB\"."
 wait $SCRCPY_PID
